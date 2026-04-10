@@ -8,149 +8,98 @@ app_port: 7860
 pinned: false
 ---
 
-# SQL Debug OpenEnv 🛠️
+# SQL Debug OpenEnv
 
-A real-world **OpenEnv** environment where an AI agent must **debug and optimize SQL queries**.
+A real-world OpenEnv benchmark where an agent must debug and optimize SQL queries against a deterministic SQLite dataset. The environment is designed for the Meta x Scaler OpenEnv Hackathon and focuses on realistic analytics and debugging workflows rather than toy puzzles.
 
-Submitted for the **Meta × Scaler OpenEnv Hackathon**.
+## Why This Is Useful
 
----
+SQL debugging is a common production task in analytics, backend engineering, BI, and internal tooling. Agents frequently need to:
 
-## 🎯 Environment Description
+- repair broken syntax
+- fix incorrect business logic
+- resolve join bugs that inflate results
+- rewrite slow correlated subqueries
+- repair ranking and reporting queries with window functions
 
-Real-world developers debug SQL queries every day. This environment simulates that task:
-the agent receives a broken or inefficient SQL query and must fix it by submitting corrected
-SQL through the standard OpenEnv `step()` / `reset()` / `state()` API.
+This environment evaluates those skills through the standard OpenEnv `reset()`, `step()`, and `state()` API.
 
-The environment uses an **in-memory SQLite database** with realistic tables (users, orders, products)
-pre-populated with sample data, so all grading is fully deterministic and reproducible.
+## Benchmark Design
 
----
+The environment uses a deterministic SQLite database with three tables:
 
-## 📋 Tasks
+- `users(id, name, age, email, city, created_at)`
+- `orders(id, user_id, amount, status, product, order_date)`
+- `products(id, name, category, price, stock)`
 
-| Task | Difficulty | Max Steps | Description |
-|------|-----------|-----------|-------------|
-| `easy_syntax_fix` | Easy | 5 | Fix misspelled SQL keywords (SELCT → SELECT) |
-| `medium_logic_fix` | Medium | 6 | Fix logic errors — query runs but returns wrong results |
-| `hard_optimization` | Hard | 8 | Rewrite correlated subqueries using JOIN + GROUP BY |
+The observation includes:
 
----
+- task name and task description
+- schema information
+- the broken query
+- the last SQL error, if any
+- a preview of the latest query result
+- progressive hints after repeated failures
+- current step count
 
-## 🔭 Observation Space
-
-```json
-{
-  "task_name":        "string  — name of the current task",
-  "task_description": "string  — what the agent must accomplish",
-  "schema_info":      "string  — database table schemas",
-  "broken_query":     "string  — the query that needs to be fixed",
-  "error_message":    "string|null — SQL error if last attempt failed",
-  "query_result":     "string|null — sample output of last submitted query",
-  "hint":             "string|null — hint revealed after 2+ failed attempts",
-  "step_count":       "integer — current step number"
-}
-```
-
----
-
-## ⚡ Action Space
+The action space is a single field:
 
 ```json
 {
-  "query": "string — the corrected SQL query to submit"
+  "query": "corrected SQL query to submit"
 }
 ```
 
----
+## Tasks
 
-## 🏆 Reward Function
+| Task | Difficulty | Max Steps | Focus |
+|---|---|---:|---|
+| `easy_syntax_fix` | easy | 5 | Fix misspelled SQL keywords |
+| `medium_logic_fix` | medium | 6 | Correct a business-logic bug in revenue calculation |
+| `medium_join_fix` | medium | 6 | Repair a missing join condition causing a Cartesian product |
+| `hard_optimization` | hard | 8 | Rewrite correlated subqueries using `JOIN + GROUP BY + HAVING` |
+| `hard_window_ranking` | hard | 8 | Repair and optimize a window-function ranking query |
 
-| Event | Reward |
-|-------|--------|
-| Grader score × 0.8 | 0.0 – 0.8 |
-| Step efficiency bonus | 0.0 – 0.2 |
-| Query syntax error | -0.1 |
-| Dangerous command (DROP, DELETE…) | -0.5 |
+## Reward Design
 
-Reward is always clamped to **[-1.0, 1.0]**.
+Reward is dense, bounded, and shaped for partial progress:
 
----
+- grader score contributes most of the reward
+- fewer steps earns an efficiency bonus
+- improving the best score seen so far gives an extra progress signal
+- syntax/runtime failures are penalized
+- dangerous SQL commands are heavily penalized
 
-## 🚀 Setup & Usage
+Reward is always clamped to `[-1.0, 1.0]`.
 
-### Local Development
+## Grading
 
-```bash
-# Clone the repo
-git clone https://huggingface.co/spaces/YOUR_USERNAME/sql-debug-env
-cd sql-debug-env
+Each task has a deterministic grader that combines:
 
-# Install dependencies
-pip install -r requirements.txt
+- result-set correctness against the expected query
+- SQL-structure checks for task-relevant constructs
+- partial credit for meaningful intermediate progress
+- penalties when a supposedly optimized query still uses the bad pattern
 
-# Run the server
-uvicorn app:app --host 0.0.0.0 --port 7860
-```
+This makes the benchmark more informative than strict exact-string matching.
 
-### Docker
-
-```bash
-docker build -t sql-debug-env .
-docker run -p 7860:7860 sql-debug-env
-```
-
-### Deploy to Hugging Face Spaces
-
-1. Create a new Hugging Face Space.
-2. Select `Docker` as the SDK.
-3. Push this repository to the Space repository.
-4. Wait for the container build to finish.
-5. Verify the deployed API:
-
-```bash
-curl https://YOUR_SPACE_URL/health
-
-curl -X POST https://YOUR_SPACE_URL/reset \
-  -H "Content-Type: application/json" \
-  -d '{"task_name": "easy_syntax_fix"}'
-```
-
-If you plan to run the baseline script with a hosted model endpoint, add these Space secrets in Hugging Face Settings:
-
-- `API_BASE_URL`
-- `MODEL_NAME`
-- `HF_TOKEN`
-
-### Run Baseline Inference
-
-```bash
-export API_BASE_URL="https://router.huggingface.co/v1"
-export MODEL_NAME="Qwen/Qwen2.5-72B-Instruct"
-export HF_TOKEN="your_hf_token_here"
-
-python inference.py
-```
-
----
-
-## 🔌 API Endpoints
+## API Endpoints
 
 | Method | Endpoint | Description |
-|--------|----------|-------------|
-| GET  | `/` | Environment info |
-| GET  | `/health` | Health check |
-| POST | `/reset` | Reset environment |
-| POST | `/step` | Submit SQL action |
-| GET  | `/state` | Get current state |
-| GET  | `/tasks` | List all tasks |
+|---|---|---|
+| `GET` | `/` | environment summary |
+| `GET` | `/health` | health check |
+| `POST` | `/reset` | reset one task |
+| `POST` | `/step` | submit a SQL query |
+| `GET` | `/state` | get current task state |
+| `GET` | `/tasks` | list available tasks |
 
 ### Example: Reset
 
 ```bash
 curl -X POST http://localhost:7860/reset \
   -H "Content-Type: application/json" \
-  -d '{"task_name": "easy_syntax_fix"}'
+  -d '{"task_name":"medium_join_fix"}'
 ```
 
 ### Example: Step
@@ -158,41 +107,87 @@ curl -X POST http://localhost:7860/reset \
 ```bash
 curl -X POST http://localhost:7860/step \
   -H "Content-Type: application/json" \
-  -d '{"task_name": "easy_syntax_fix", "query": "SELECT name, age, email FROM users WHERE age > 25 AND city = '\''New York'\''"}'
+  -d '{"task_name":"medium_join_fix","query":"SELECT users.name, orders.amount FROM users JOIN orders ON users.id = orders.user_id WHERE users.city = '\''Chicago'\'' AND orders.status = '\''completed'\'' ORDER BY users.name, orders.amount"}'
 ```
 
----
+## Local Development
 
-## 📊 Baseline Scores
-
-| Task | Model | Score |
-|------|-------|-------|
-| easy_syntax_fix | Qwen2.5-72B | ~0.90 |
-| medium_logic_fix | Qwen2.5-72B | ~0.75 |
-| hard_optimization | Qwen2.5-72B | ~0.55 |
-
----
-
-## 📁 Project Structure
-
+```bash
+pip install -r requirements.txt
+uvicorn app:app --host 0.0.0.0 --port 7860
+python -m unittest discover -s tests -v
 ```
+
+## Docker
+
+```bash
+docker build -t sql-debug-env .
+docker run -p 7860:7860 sql-debug-env
+```
+
+## Hugging Face Spaces
+
+This repo is configured as a Docker Space. Push to your Space repo and Hugging Face will rebuild automatically.
+
+Required Space metadata is already included at the top of this README.
+
+After deployment, verify:
+
+```bash
+curl https://YOUR_SPACE_URL/health
+
+curl -X POST https://YOUR_SPACE_URL/reset \
+  -H "Content-Type: application/json" \
+  -d '{"task_name":"easy_syntax_fix"}'
+```
+
+## Baseline Inference
+
+`inference.py` is the required root-level script for automated evaluation.
+
+Environment variables:
+
+- `API_BASE_URL`
+- `MODEL_NAME`
+- `HF_TOKEN`
+
+Run it with:
+
+```bash
+python inference.py
+```
+
+It emits the required structured lines:
+
+- `[START]`
+- `[STEP]`
+- `[END]`
+
+## Project Structure
+
+```text
 sql-debug-env/
 ├── env/
-│   ├── __init__.py       # Package exports
-│   ├── env.py            # SQLDebugEnv main class
-│   ├── tasks.py          # 3 tasks + graders
-│   ├── database.py       # SQLite setup and query runner
-│   └── models.py         # Pydantic typed models
-├── app.py                # FastAPI server
-├── inference.py          # Baseline inference script
-├── openenv.yaml          # OpenEnv metadata
-├── Dockerfile            # Container definition
-├── requirements.txt      # Python dependencies
-└── README.md             # This file
+│   ├── __init__.py
+│   ├── database.py
+│   ├── env.py
+│   ├── models.py
+│   └── tasks.py
+├── tests/
+│   └── test_smoke.py
+├── app.py
+├── Dockerfile
+├── inference.py
+├── openenv.yaml
+├── README.md
+└── requirements.txt
 ```
 
----
+## Submission Checklist
 
-## 🏷️ Tags
-
-`openenv` `sql` `code` `debugging` `real-world`
+- Space deploys and responds with `200`
+- `POST /reset` works on the deployed Space
+- Docker build succeeds
+- `openenv validate` passes locally
+- `python inference.py` runs and prints the required log format
+- all tasks return deterministic grader scores in `[0, 1]`

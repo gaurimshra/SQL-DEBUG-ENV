@@ -1,16 +1,16 @@
 name: sql-debug-env
 version: "1.0.0"
 description: >
-  A real-world OpenEnv environment where an AI agent must debug and optimize
-  SQL queries. Tasks range from fixing syntax errors (easy) to rewriting
-  inefficient correlated subqueries using proper JOINs (hard).
+  A real-world OpenEnv benchmark where an agent must debug and optimize SQL
+  queries against a deterministic SQLite dataset. Tasks progress from syntax
+  repair to logic bugs, join bugs, query optimization, and window-function analytics.
 
 author: hackathon-participant
 tags:
   - openenv
   - sql
   - debugging
-  - code
+  - analytics
   - real-world
 
 observation_space:
@@ -28,33 +28,42 @@ observation_space:
 action_space:
   type: object
   fields:
-    query: string  # SQL query submitted by the agent
+    query: string
 
 reward:
   min: -1.0
   max: 1.0
   description: >
-    Reward is shaped from grader score (0.0–1.0), step efficiency bonus,
-    and penalties for dangerous SQL commands. Partial credit is given
-    for partially correct queries.
+    Reward combines deterministic grader score, step-efficiency bonus,
+    progress within the episode, and penalties for runtime errors or dangerous SQL.
 
 tasks:
   - name: easy_syntax_fix
     difficulty: easy
     max_steps: 5
-    description: Fix SQL syntax errors (misspelled keywords)
+    description: Fix misspelled SQL keywords in a production-style filter query.
 
   - name: medium_logic_fix
     difficulty: medium
     max_steps: 6
-    description: Fix SQL logic errors (missing WHERE clause)
+    description: Correct a revenue query so it includes completed orders only.
+
+  - name: medium_join_fix
+    difficulty: medium
+    max_steps: 6
+    description: Repair a missing join predicate causing an inflated result set.
 
   - name: hard_optimization
     difficulty: hard
     max_steps: 8
-    description: Rewrite inefficient correlated subqueries using JOIN + GROUP BY
+    description: Rewrite correlated subqueries using JOIN, GROUP BY, HAVING, and ORDER BY.
+
+  - name: hard_window_ranking
+    difficulty: hard
+    max_steps: 8
+    description: Fix a ranking query that uses aggregation and window functions.
 
 endpoints:
   reset: POST /reset
-  step:  POST /step
-  state: GET  /state
+  step: POST /step
+  state: GET /state

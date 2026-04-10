@@ -9,9 +9,11 @@ class SQLDebugEnv:
     OpenEnv-compliant SQL Debugging & Optimization Environment.
 
     Tasks:
-      - easy_syntax_fix   : Fix SQL syntax errors
-      - medium_logic_fix  : Fix SQL logic errors
-      - hard_optimization : Rewrite inefficient SQL using proper JOINs
+      - easy_syntax_fix    : Fix SQL syntax errors
+      - medium_logic_fix   : Fix SQL logic errors
+      - medium_join_fix    : Repair a join bug that creates a Cartesian product
+      - hard_optimization  : Rewrite inefficient SQL using proper JOINs
+      - hard_window_ranking: Repair an analytics query using window functions
     """
 
     def __init__(self, task_name: str = "easy_syntax_fix"):
@@ -26,6 +28,7 @@ class SQLDebugEnv:
         self._total_reward = 0.0
         self._last_error: Optional[str] = None
         self._last_result: Optional[str] = None
+        self._best_score = 0.0
 
         # Setup DB on first init
         setup_database()
@@ -42,6 +45,7 @@ class SQLDebugEnv:
         self._total_reward = 0.0
         self._last_error = None
         self._last_result = None
+        self._best_score = 0.0
 
         return SQLObservation(
             task_name=self.task["name"],
@@ -93,6 +97,15 @@ class SQLDebugEnv:
             step_efficiency = (max_steps - self._step_count) / max_steps
             reward += step_efficiency * 0.2
 
+            # Add denser learning signal based on progress within an episode.
+            score_delta = score - self._best_score
+            if score_delta > 0:
+                reward += min(score_delta * 0.2, 0.15)
+            elif score_delta < 0:
+                reward += max(score_delta * 0.1, -0.05)
+
+            self._best_score = max(self._best_score, score)
+
         # Penalty for dangerous commands
         q_lower = submitted_query.lower()
         for bad in ["drop", "delete", "truncate", "alter"]:
@@ -109,8 +122,11 @@ class SQLDebugEnv:
 
         # Provide progressive hints
         hint = None
-        if score < 0.5 and self._step_count >= 2:
-            hint = self.task.get("hint", "Keep trying!")
+        if self._step_count >= 2:
+            if score < 0.5:
+                hint = self.task.get("hint", "Keep trying!")
+            elif score < 0.85:
+                hint = f"Partial progress detected. {self.task.get('hint', 'Review the task constraints carefully.')}"
 
         obs = SQLObservation(
             task_name=self.task["name"],
@@ -125,6 +141,7 @@ class SQLDebugEnv:
 
         info = {
             "grader_score": score,
+            "best_score_so_far": round(self._best_score, 4),
             "feedback": feedback,
             "steps_taken": self._step_count,
             "max_steps": max_steps,
