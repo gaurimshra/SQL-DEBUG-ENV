@@ -27,7 +27,11 @@ from env.tasks import TASKS
 # ── Config from environment ────────────────────────────────────────────────────
 API_BASE_URL = os.getenv("API_BASE_URL", "https://router.huggingface.co/v1")
 MODEL_NAME   = os.getenv("MODEL_NAME",   "Qwen/Qwen2.5-72B-Instruct")
-API_KEY      = os.getenv("HF_TOKEN") or os.getenv("API_KEY", "")
+API_KEY      = (
+    os.getenv("HF_TOKEN")
+    or os.getenv("OPENAI_API_KEY")
+    or os.getenv("API_KEY", "")
+)
 
 BENCHMARK          = "sql_debug_env"
 MAX_STEPS          = 8
@@ -60,6 +64,21 @@ def log_end(success: bool, steps: int, score: float, rewards: list):
         f"score={score:.2f} rewards={rewards_str}",
         flush=True,
     )
+
+
+def validate_runtime_config() -> None:
+    if not API_KEY:
+        raise RuntimeError(
+            "Missing API key. Set HF_TOKEN, OPENAI_API_KEY, or API_KEY before running inference.py."
+        )
+
+    if "huggingface.co" in API_BASE_URL and not os.getenv("HF_TOKEN"):
+        print(
+            "[DEBUG] Using Hugging Face router without HF_TOKEN. "
+            "If this is intentional, ensure API_KEY is valid for that endpoint.",
+            file=sys.stderr,
+            flush=True,
+        )
 
 # ── Agent logic ────────────────────────────────────────────────────────────────
 
@@ -107,15 +126,26 @@ def build_user_prompt(obs_dict: dict, step: int, history: list) -> str:
 
 
 def get_model_response(prompt: str) -> str:
-    response = client.chat.completions.create(
-        model=MODEL_NAME,
-        temperature=TEMPERATURE,
-        max_tokens=MAX_TOKENS,
-        messages=[
-            {"role": "system", "content": SYSTEM_PROMPT},
-            {"role": "user",   "content": prompt},
-        ],
-    )
+    try:
+        response = client.chat.completions.create(
+            model=MODEL_NAME,
+            temperature=TEMPERATURE,
+            max_tokens=MAX_TOKENS,
+            messages=[
+                {"role": "system", "content": SYSTEM_PROMPT},
+                {"role": "user", "content": prompt},
+            ],
+        )
+    except Exception as exc:
+        error_text = str(exc)
+        if "403" in error_text and "Inference Providers" in error_text:
+            raise RuntimeError(
+                "HF token lacks permission for Inference Providers. "
+                "Create a Hugging Face token with Inference Providers access, "
+                "or use another OpenAI-compatible endpoint and set API_BASE_URL plus API_KEY."
+            ) from exc
+        raise
+
     return response.choices[0].message.content.strip()
 
 
@@ -187,6 +217,7 @@ async def run_episode(task_name: str) -> float:
 
 
 async def main():
+    validate_runtime_config()
     task_names = list(TASKS.keys())  # easy, medium, hard
     scores = []
 
