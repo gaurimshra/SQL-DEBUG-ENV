@@ -145,11 +145,40 @@ curl -X POST https://YOUR_SPACE_URL/reset \
 
 `inference.py` is the required root-level script for automated evaluation.
 
-Environment variables:
+Baseline modes:
 
-- `API_BASE_URL`
-- `MODEL_NAME`
-- `HF_TOKEN`
+- `BASELINE_MODE=hybrid` tries the model first and falls back to a deterministic task-aware query if the provider call fails or returns invalid SQL.
+- `BASELINE_MODE=deterministic` skips the provider and uses the built-in task-aware baseline immediately.
+- `BASELINE_MODE=model` requires a working provider and fails fast if the model cannot be called.
+
+Provider environment variables:
+
+- `HF_TOKEN` for the Hugging Face router
+- `OPENAI_API_KEY` for the native OpenAI API
+- `API_KEY` for another OpenAI-compatible provider
+- `API_BASE_URL` if you want to override the default provider endpoint
+- `MODEL_NAME` to choose the model
+
+Recommended PowerShell setup:
+
+```powershell
+# Option A: Hugging Face router
+$env:HF_TOKEN="hf_your_new_token_with_inference_providers_scope"
+$env:API_BASE_URL="https://router.huggingface.co/v1"
+$env:MODEL_NAME="Qwen/Qwen2.5-72B-Instruct"
+$env:BASELINE_MODE="hybrid"
+python inference.py
+```
+
+```powershell
+# Option B: OpenAI-compatible provider
+$env:OPENAI_API_KEY="your_provider_key"
+Remove-Item Env:HF_TOKEN -ErrorAction Ignore
+Remove-Item Env:API_BASE_URL -ErrorAction Ignore
+$env:MODEL_NAME="gpt-4o-mini"
+$env:BASELINE_MODE="hybrid"
+python inference.py
+```
 
 Run it with:
 
@@ -162,6 +191,12 @@ It emits the required structured lines:
 - `[START]`
 - `[STEP]`
 - `[END]`
+
+Notes:
+
+- If Hugging Face returns `403` mentioning `Inference Providers`, revoke the old token and create a new one with Inference Providers permission before rerunning.
+- If you want the safest submission run, use `BASELINE_MODE=deterministic`.
+- If you want to demonstrate live provider usage while preserving robustness, use `BASELINE_MODE=hybrid`.
 
 ## Project Structure
 
@@ -187,7 +222,11 @@ sql-debug-env/
 
 - Space deploys and responds with `200`
 - `POST /reset` works on the deployed Space
+- `POST /step` works on the deployed Space
 - Docker build succeeds
 - `openenv validate` passes locally
-- `python inference.py` runs and prints the required log format
+- `python -m unittest discover -s tests -v` passes locally
+- `python inference.py` runs and prints the required `[START]`, `[STEP]`, and `[END]` lines
+- A valid provider path is documented and tested locally, or `BASELINE_MODE=deterministic` is used for the final safety run
 - all tasks return deterministic grader scores in `[0, 1]`
+- `README.md`, `openenv.yaml`, `app.py`, and `inference.py` are consistent about the 5-task benchmark
